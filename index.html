@@ -7,6 +7,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>HomeBase</title>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+<!-- Supabase library, used for sign-in only. Pinned to an exact version; the integrity value must be updated with it. -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js" integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous"></script>
 <style>
 :root{--bg:#f5f0e8;--card:#fffdf7;--ink:#1a1a18;--ink2:#4a4a44;--ink3:#8a8a80;--accent:#c84b2f;--accent2:#2f7c5a;--accent3:#3a5f9a;--warn:#d4873a;--line:#e0dbd0;--shadow:0 2px 12px rgba(0,0,0,0.07);--radius:12px;}
 *{box-sizing:border-box;margin:0;padding:0;}
@@ -190,6 +192,9 @@ main{max-width:1100px;margin:0 auto;padding:14px 16px 40px;}
 .sum-tag{font-size:10px;font-weight:600;padding:2px 6px;border-radius:5px;text-transform:uppercase;letter-spacing:0.3px;}
 .sum-shift{display:flex;align-items:center;gap:8px;padding:7px 12px;font-size:12px;color:var(--ink3);}
 .sum-more{font-size:12px;color:var(--ink3);padding:4px 12px;}
+.auth-screen{display:none;position:fixed;inset:0;z-index:400;background:var(--bg);align-items:center;justify-content:center;padding:16px;}.auth-screen.open{display:flex;}
+.auth-msg{font-size:13px;color:var(--accent);min-height:18px;margin:10px 0 4px;line-height:1.5;}.auth-msg.ok{color:var(--accent2);}
+.auth-btn{width:100%;padding:11px;font-size:14px;font-weight:600;}.auth-btn:disabled{opacity:0.5;}
 @media(max-width:600px){.away-banner{padding:9px 12px;}.ab-sub{display:none;}}
 @media(max-width:600px){.toolbar-wrap{padding:8px 10px 0;}.toolbar{padding:6px 8px;}.tb-date{display:none;}.tb-tab{padding:6px 10px;font-size:12px;}main{padding:10px 10px 40px;}.frow,.dp-row{grid-template-columns:1fr;}.modal{padding:18px;}.dash-grid{grid-template-columns:1fr;}}
 </style>
@@ -230,12 +235,14 @@ main{max-width:1100px;margin:0 auto;padding:14px 16px 40px;}
   <div class="menu-item" onclick="openMenuView('config')"><span class="mi-icon">&#9881;&#65039;</span>Config</div>
   <div class="menu-divider"></div>
   <div class="menu-item" onclick="syncNow();closeMenu();"><span class="mi-icon">&#8635;</span>Sync Now</div>
+  <div class="menu-item" onclick="authSignOut()"><span class="mi-icon">&#128682;</span>Sign out</div>
   <div class="menu-divider"></div>
   <div class="menu-status">
     <div class="status-row"><div class="dot spin" id="dbDot"></div><span id="dbTxt">Connecting...</span></div>
     <div class="status-row"><div class="dot" id="haDot"></div><span id="haTxt">HA</span></div>
     <div class="status-row"><div class="dot" id="calDot"></div><span id="calTxt">Cal</span></div>
-    <div class="status-row" id="appVersion" style="margin-top:12px;color:#555;">HomeBase v2.5.1</div>
+    <div class="status-row" id="authWho" style="margin-top:12px;color:#555;word-break:break-all;">Not signed in</div>
+    <div class="status-row" id="appVersion" style="color:#555;">HomeBase v2.6.0</div>
   </div>
 </div>
 
@@ -297,15 +304,7 @@ main{max-width:1100px;margin:0 auto;padding:14px 16px 40px;}
 
   <!-- CONFIG -->
   <div class="view" id="view-config">
-    <div class="setup-info"><h4>One-time Supabase setup</h4><p>Create a free project at <a href="https://supabase.com" target="_blank" style="color:#7ab87a">supabase.com</a>, then run this SQL:</p><pre>create table homebase (
-  key        text primary key,
-  value      jsonb not null,
-  updated_at timestamptz default now()
-);
-alter table homebase enable row level security;
-create policy "anon full access" on homebase
-  for all using (true) with check (true);</pre></div>
-    <div class="dp"><h3>Supabase Connection</h3><div class="dp-row"><div class="dp-field"><label class="dp-label">Project URL</label><input class="dp-input" id="sbUrl" placeholder="https://xxxx.supabase.co" oninput="saveSbSettings()"></div><div class="dp-field"><label class="dp-label">Publishable Key</label><input class="dp-input" id="sbKey" type="password" placeholder="sb_publishable_..." oninput="saveSbSettings()"></div></div><div class="dp-actions"><button class="btn btn-secondary btn-sm" onclick="testSupabase()">Test Connection</button><button class="btn btn-secondary btn-sm" onclick="syncNow()">Sync Now</button><span class="dp-result" id="sbResult"></span></div></div>
+    <div class="dp"><h3>Account &amp; Database</h3><p>The database connection is built in. Each device signs in once and stays signed in.</p><div class="dp-row"><div class="dp-field"><label class="dp-label">Signed in as</label><div class="dp-input" id="cfgWho" style="word-break:break-all;">Not signed in</div></div><div class="dp-field"><label class="dp-label">Passkeys on this device</label><div class="dp-input" id="cfgPasskey">Checking...</div></div></div><div class="dp-actions"><button class="btn btn-secondary btn-sm" onclick="testSupabase()">Test Connection</button><button class="btn btn-secondary btn-sm" onclick="syncNow()">Sync Now</button><button class="btn btn-danger btn-sm" onclick="authSignOut()">Sign out</button><span class="dp-result" id="sbResult"></span></div></div>
     <div class="dp"><h3>Data Management</h3><div class="dp-actions"><button class="btn btn-secondary btn-sm" onclick="forcePush()">Push local &#8594; Supabase</button><button class="btn btn-secondary btn-sm" onclick="forcePull()">Pull Supabase &#8594; local</button><button class="btn btn-danger btn-sm" onclick="clearAllData()">Clear all data</button></div></div>
   </div>
 </main>
@@ -346,6 +345,13 @@ create policy "anon full access" on homebase
   </div>
 </div>
 <div class="overlay" id="returnSummary"><div class="modal" style="width:470px;" id="returnSummaryBody"></div></div>
+<!-- SIGN-IN SCREEN -->
+<div class="auth-screen" id="authScreen">
+  <div class="modal" style="width:400px;">
+    <div class="modal-title">HomeBase</div>
+    <div id="authBody"></div>
+  </div>
+</div>
 <!-- PHOTO FRAME -->
 <div class="photo-frame" id="photoFrame" onclick="hidePhotoFrame()">
   <img id="photoFrameImg" src="" alt="">
@@ -361,7 +367,7 @@ function confirmResolve(val){document.getElementById('confirmOverlay').classList
 // STATE
 let S={tasks:[],members:[],settings:{defaultLeadTime:0},completions:{},haControls:[],skips:{},away:{active:false,since:null,lastReturn:null}};
 let awayUndoSnapshot=null;
-let CFG={sb:{url:'',key:''},ha:{url:'',token:''},cal:{clientId:'',refresh:15,calendars:[]}};
+let CFG={ha:{url:'',token:''},cal:{clientId:'',refresh:15,calendars:[]}};
 let UI={filter:'all',editingId:null,calView:'today'};
 const COLORS=['#c84b2f','#2f7c5a','#3a5f9a','#d4873a','#7c3f9a','#3a8a8a','#9a3a5f'];
 const DOW=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
@@ -369,21 +375,102 @@ const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov',
 
 // CONFIG
 function saveCfg(){try{localStorage.setItem('hb_cfg_v3',JSON.stringify(CFG));}catch(e){}}
-function loadCfg(){try{const c=localStorage.getItem('hb_cfg_v3')||localStorage.getItem('hb_cfg_v2')||localStorage.getItem('hb_cfg_v1');if(c)CFG={...CFG,...JSON.parse(c)};if(!CFG.sb)CFG.sb={url:'',key:''};if(!CFG.ha)CFG.ha={url:'',token:''};if(!CFG.cal)CFG.cal={clientId:'',refresh:15,calendars:[]};if(CFG.cal.apiKey&&!CFG.cal.clientId)delete CFG.cal.apiKey;if(!CFG.cal.calendars)CFG.cal.calendars=[];}catch(e){}}
+function loadCfg(){try{const c=localStorage.getItem('hb_cfg_v3')||localStorage.getItem('hb_cfg_v2')||localStorage.getItem('hb_cfg_v1');if(c)CFG={...CFG,...JSON.parse(c)};delete CFG.sb;if(!CFG.ha)CFG.ha={url:'',token:''};if(!CFG.cal)CFG.cal={clientId:'',refresh:15,calendars:[]};if(CFG.cal.apiKey&&!CFG.cal.clientId)delete CFG.cal.apiKey;if(!CFG.cal.calendars)CFG.cal.calendars=[];}catch(e){}}
+
+// AUTH - Supabase Auth through the supabase-js library loaded in <head>. Data calls further down stay as plain fetch.
+// The project address and publishable key are public by design; the homebase table is protected by its row-level rule.
+const SB_URL='https://cogoebzxcdjqyzhsdnhm.supabase.co',SB_KEY='sb_publishable_QKFKI-gb6PveJtHS-bUiQA_haAASXVH';
+let sbAuth=null,authSession=null,authPendingEmail='',appStarted=false,authReloadTimer=null;
+function initAuth(){
+  if(sbAuth)return true;
+  if(typeof supabase==='undefined'||!supabase.createClient)return false;
+  // detectSessionInUrl is off: Google Calendar sign-in returns ?code= to this page and must not be mistaken for a Supabase link.
+  sbAuth=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storageKey:'hb_auth'}}).auth;
+  sbAuth.onAuthStateChange(function(ev,s){
+    if(ev==='SIGNED_OUT'){authSession=null;appStarted=false;updateAuthUI();setDbStatus('warn','Signed out');renderAuth('email');}
+    else if(s){authSession=s;updateAuthUI();if(!appStarted)setTimeout(enterApp,0);}
+  });
+  return true;
+}
+// Returns a current access token, renewing it if needed. A failed renewal (e.g. no network) does not sign the device out.
+async function authToken(){if(!sbAuth)return null;try{const r=await sbAuth.getSession();if(r.data&&r.data.session){authSession=r.data.session;return authSession.access_token;}}catch(e){}return null;}
+async function needToken(){const t=await authToken();if(!t)throw new Error('not signed in');return t;}
+function updateAuthUI(){const e=(authSession&&authSession.user&&authSession.user.email)||'';const a=document.getElementById('authWho');if(a)a.textContent=e?('Signed in as '+e):'Not signed in';const c=document.getElementById('cfgWho');if(c)c.textContent=e||'Not signed in';}
+function authMsg(text,ok){const el=document.getElementById('authMsg');if(el){el.textContent=text||'';el.className='auth-msg'+(ok?' ok':'');}}
+function authBusy(b){document.querySelectorAll('#authBody button').forEach(function(x){x.disabled=!!b;});}
+function authErrText(err){const m=(err&&err.message)||'Something went wrong.';if(/signups? not allowed/i.test(m))return'That email address does not have a HomeBase account.';if(/invalid login/i.test(m))return'Wrong email or password.';if(/expired|invalid/i.test(m))return'That code is wrong or has expired. Ask for a new one.';if(/rate limit|security purposes/i.test(m))return'Too many tries. Wait a minute and try again.';return m;}
+function hideAuth(){clearTimeout(authReloadTimer);document.getElementById('authScreen').classList.remove('open');}
+function renderAuth(mode){
+  clearTimeout(authReloadTimer);
+  const key=function(fn){return' onkeydown="if(event.key===\'Enter\'){event.preventDefault();'+fn+'();}"';};
+  const emailField='<div class="fg"><label class="fl">Email</label><input class="fi" id="authEmail" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" value="'+esc(authPendingEmail)+'"';
+  let h='';
+  if(mode==='load'){
+    h='<div class="panel-body">HomeBase can\'t reach the sign-in service. Check the internet connection. Trying again in 30 seconds.</div>'
+     +'<button class="btn btn-secondary auth-btn" onclick="location.reload()">Try now</button>';
+    authReloadTimer=setTimeout(function(){location.reload();},30000);
+  }else if(mode==='code'){
+    h='<div class="panel-body">We sent a sign-in code to <strong>'+esc(authPendingEmail)+'</strong>. Type it here.</div>'
+     +'<div class="fg"><label class="fl">Code from the email</label><input class="fi" id="authCode" inputmode="numeric" autocomplete="one-time-code" maxlength="12"'+key('authVerifyCode')+'></div>'
+     +'<button class="btn btn-primary auth-btn" onclick="authVerifyCode()">Sign in</button>'
+     +'<div class="auth-msg" id="authMsg"></div>'
+     +'<button class="btn-link" onclick="renderAuth(\'email\')">Use a different email or send again</button>';
+  }else if(mode==='password'){
+    h='<div class="panel-body">For the wall tablet. Phones and laptops should use an emailed code.</div>'
+     +emailField+'></div>'
+     +'<div class="fg"><label class="fl">Password</label><input class="fi" id="authPass" type="password" autocomplete="current-password"'+key('authPassword')+'></div>'
+     +'<button class="btn btn-primary auth-btn" onclick="authPassword()">Sign in</button>'
+     +'<div class="auth-msg" id="authMsg"></div>'
+     +'<button class="btn-link" onclick="renderAuth(\'email\')">Email me a code instead</button>';
+  }else{
+    h='<div class="panel-body">Enter your email and we\'ll send you a sign-in code. You only do this once on each device.</div>'
+     +emailField+key('authSendCode')+'></div>'
+     +'<button class="btn btn-primary auth-btn" onclick="authSendCode()">Email me a code</button>'
+     +'<div class="auth-msg" id="authMsg"></div>'
+     +'<button class="btn-link" onclick="renderAuth(\'password\')">Sign in with a password instead</button>';
+  }
+  document.getElementById('authBody').innerHTML=h;
+  document.getElementById('authScreen').classList.add('open');
+}
+async function authSendCode(){
+  const email=(document.getElementById('authEmail').value||'').trim().toLowerCase();
+  if(!email){authMsg('Enter your email address.');return;}
+  authPendingEmail=email;authBusy(true);authMsg('Sending...',true);
+  try{const r=await sbAuth.signInWithOtp({email:email,options:{shouldCreateUser:false}});if(r.error){authBusy(false);authMsg(authErrText(r.error));return;}renderAuth('code');}
+  catch(e){authBusy(false);authMsg('Could not send the code: '+e.message);}
+}
+async function authVerifyCode(){
+  const token=(document.getElementById('authCode').value||'').replace(/\D/g,'');
+  if(!token){authMsg('Type the code from the email.');return;}
+  authBusy(true);authMsg('Checking...',true);
+  try{const r=await sbAuth.verifyOtp({email:authPendingEmail,token:token,type:'email'});if(r.error||!r.data||!r.data.session){authBusy(false);authMsg(authErrText(r.error));return;}authSession=r.data.session;enterApp();}
+  catch(e){authBusy(false);authMsg('Could not check the code: '+e.message);}
+}
+async function authPassword(){
+  const email=(document.getElementById('authEmail').value||'').trim().toLowerCase(),password=document.getElementById('authPass').value||'';
+  if(!email||!password){authMsg('Enter the email and password.');return;}
+  authPendingEmail=email;authBusy(true);authMsg('Signing in...',true);
+  try{const r=await sbAuth.signInWithPassword({email:email,password:password});if(r.error||!r.data||!r.data.session){authBusy(false);authMsg(authErrText(r.error));return;}authSession=r.data.session;enterApp();}
+  catch(e){authBusy(false);authMsg('Could not sign in: '+e.message);}
+}
+async function authSignOut(){closeMenu();if(!sbAuth)return;if(!await customConfirm('Sign out of HomeBase on this device?','Sign out'))return;try{await sbAuth.signOut({scope:'local'});}catch(e){}}
+async function showPasskeySupport(){const el=document.getElementById('cfgPasskey');if(!el)return;let t='Not supported';try{if(window.PublicKeyCredential){t='Supported';if(PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable)t=(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())?'Supported':'No fingerprint or face unlock found';}}catch(e){}el.textContent=t;}
 
 // SUPABASE SYNC
 let syncTimer=null,pendingSync=false,lastSyncTime=0,pushInFlight=false;
 let localRemovals=new Set();
 function markAdded(k){localRemovals.delete(k);}
 function markRemoved(k){localRemovals.add(k);}
-function sbHeaders(){return{'Content-Type':'application/json','apikey':CFG.sb.key,'Authorization':'Bearer '+CFG.sb.key,'Prefer':'return=minimal'};}
-function sbUrl(path){return CFG.sb.url.replace(/\/$/,'')+'/rest/v1/'+path;}
-async function sbSetBatch(pairs){const rows=pairs.map(([key,value])=>({key,value,updated_at:new Date().toISOString()}));const r=await fetch(sbUrl('homebase'),{method:'POST',headers:{...sbHeaders(),'Prefer':'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(rows)});if(!r.ok)throw new Error('BATCH SET failed: '+r.status);}
-async function pullFromSupabase(){if(!CFG.sb.url||!CFG.sb.key)return false;const r=await fetch(sbUrl('homebase?select=key,value'),{headers:sbHeaders()});if(!r.ok)throw new Error('Pull failed: '+r.status);const rows=await r.json();const map={};rows.forEach(row=>map[row.key]=row.value);if(map.tasks)S.tasks=map.tasks;if(map.members)S.members=map.members;if(map.settings)S.settings={defaultLeadTime:0,...map.settings};if(map.completions)S.completions=map.completions;if(map.haControls)S.haControls=map.haControls;if(map.skips)S.skips=map.skips;if(map.away)S.away={active:false,since:null,lastReturn:null,...map.away};if(!S.skips)S.skips={};if(map.calendarDisplay){CFG.cal.calendars=map.calendarDisplay;saveCfg();}return true;}
-async function pushToSupabase(){if(!CFG.sb.url||!CFG.sb.key)return false;await sbSetBatch([['tasks',S.tasks],['members',S.members],['settings',S.settings],['completions',S.completions],['haControls',S.haControls||[]],['skips',S.skips||{}],['away',S.away||{active:false,since:null,lastReturn:null}],['calendarDisplay',CFG.cal.calendars||[]]]);return true;}
+// Callers must await needToken() first so authSession holds a current token.
+function sbHeaders(){return{'Content-Type':'application/json','apikey':SB_KEY,'Authorization':'Bearer '+(authSession?authSession.access_token:SB_KEY),'Prefer':'return=minimal'};}
+function sbUrl(path){return SB_URL+'/rest/v1/'+path;}
+async function sbSetBatch(pairs){await needToken();const rows=pairs.map(([key,value])=>({key,value,updated_at:new Date().toISOString()}));const r=await fetch(sbUrl('homebase'),{method:'POST',headers:{...sbHeaders(),'Prefer':'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(rows)});if(!r.ok)throw new Error('BATCH SET failed: '+r.status);}
+async function pullFromSupabase(){await needToken();const r=await fetch(sbUrl('homebase?select=key,value'),{headers:sbHeaders()});if(!r.ok)throw new Error('Pull failed: '+r.status);const rows=await r.json();const map={};rows.forEach(row=>map[row.key]=row.value);if(map.tasks)S.tasks=map.tasks;if(map.members)S.members=map.members;if(map.settings)S.settings={defaultLeadTime:0,...map.settings};if(map.completions)S.completions=map.completions;if(map.haControls)S.haControls=map.haControls;if(map.skips)S.skips=map.skips;if(map.away)S.away={active:false,since:null,lastReturn:null,...map.away};if(!S.skips)S.skips={};if(map.calendarDisplay){CFG.cal.calendars=map.calendarDisplay;saveCfg();}return true;}
+async function pushToSupabase(){await sbSetBatch([['tasks',S.tasks],['members',S.members],['settings',S.settings],['completions',S.completions],['haControls',S.haControls||[]],['skips',S.skips||{}],['away',S.away||{active:false,since:null,lastReturn:null}],['calendarDisplay',CFG.cal.calendars||[]]]);return true;}
 function showBanner(msg,isErr=false){const b=document.getElementById('syncBanner');b.textContent=msg;b.className='sync-banner show'+(isErr?' err':'');clearTimeout(b._t);b._t=setTimeout(()=>b.classList.remove('show'),isErr?6000:2500);}
 function setDbStatus(state,text){document.getElementById('dbDot').className='dot '+state;document.getElementById('dbTxt').textContent=text;}
 async function sbReadMaps(keys){
+  await needToken();
   const r=await fetch(sbUrl('homebase?select=key,value&key=in.('+keys.join(',')+')'),{headers:sbHeaders()});
   if(!r.ok)throw new Error('read '+r.status);
   const rows=await r.json();const m={};rows.forEach(x=>m[x.key]=x.value);return m;
@@ -391,7 +478,7 @@ async function sbReadMaps(keys){
 async function flushPendingSave(){
   if(!pendingSync)return false;
   clearTimeout(syncTimer);pendingSync=false;
-  if(!CFG.sb.url||!CFG.sb.key)return false;
+  if(!appStarted)return false;
   pushInFlight=true;
   let adopted=0;
   try{
@@ -409,13 +496,12 @@ async function flushPendingSave(){
   finally{pushInFlight=false;}
   return true;
 }
-async function syncNow(){if(!CFG.sb.url||!CFG.sb.key){setDbStatus('warn','No DB');return;}if(pushInFlight)return;try{setDbStatus('spin','Syncing...');await flushPendingSave();await pullFromSupabase();pruneCompletions();setDbStatus('ok','Synced');lastSyncTime=Date.now();renderAll();renderCalendarSection();renderHaControls();fireAllWebhooks();}catch(e){setDbStatus('err','Sync err');showBanner('Sync failed: '+e.message,true);}}
+async function syncNow(){if(!appStarted)return;if(pushInFlight)return;try{setDbStatus('spin','Syncing...');await flushPendingSave();await pullFromSupabase();pruneCompletions();setDbStatus('ok','Synced');lastSyncTime=Date.now();renderAll();renderCalendarSection();renderHaControls();fireAllWebhooks();}catch(e){setDbStatus('err','Sync err');showBanner('Sync failed: '+e.message,true);}}
 function scheduleSave(){pendingSync=true;clearTimeout(syncTimer);syncTimer=setTimeout(function(){flushPendingSave();},800);}
-async function testSupabase(){const el=document.getElementById('sbResult');el.textContent='Testing...';el.className='dp-result';try{const r=await fetch(sbUrl('homebase?limit=1'),{headers:sbHeaders()});if(r.ok){el.textContent='OK Connected!';el.className='dp-result ok';setDbStatus('ok','Connected');}else{const e=await r.json().catch(()=>({}));el.textContent='Error '+r.status+': '+(e.message||'check URL and key');el.className='dp-result err';}}catch(e){el.textContent='Error: '+e.message;el.className='dp-result err';}}
+async function testSupabase(){const el=document.getElementById('sbResult');el.textContent='Testing...';el.className='dp-result';try{await needToken();const r=await fetch(sbUrl('homebase?limit=1'),{headers:sbHeaders()});if(r.ok){el.textContent='OK Connected!';el.className='dp-result ok';setDbStatus('ok','Connected');}else{const e=await r.json().catch(()=>({}));el.textContent='Error '+r.status+': '+(e.message||'check URL and key');el.className='dp-result err';}}catch(e){el.textContent='Error: '+e.message;el.className='dp-result err';}}
 async function forcePush(){if(!await customConfirm('Push local data to Supabase?','Push'))return;try{await pushToSupabase();showBanner('Pushed!');}catch(e){showBanner('Push failed: '+e.message,true);}}
 async function forcePull(){if(!await customConfirm('Pull from Supabase?','Pull'))return;try{await pullFromSupabase();renderAll();showBanner('Pulled!');}catch(e){showBanner('Pull failed: '+e.message,true);}}
 async function clearAllData(){if(!await customConfirm('Delete ALL data?','Delete All'))return;Object.keys(S.completions||{}).concat(Object.keys(S.skips||{})).forEach(markRemoved);S.tasks=[];S.members=[];S.settings={defaultLeadTime:0};S.completions={};S.skips={};S.haControls=[];S.away={active:false,since:null,lastReturn:null};awayUndoSnapshot=null;scheduleSave();renderAll();}
-function saveSbSettings(){CFG.sb.url=(document.getElementById('sbUrl').value||'').trim();CFG.sb.key=(document.getElementById('sbKey').value||'').trim();saveCfg();if(CFG.sb.url&&CFG.sb.key)syncNow();}
 
 // COMPLETION PRUNING
 // One-off tasks are scanned from their due date with no limit, so their ticks must never be pruned.
@@ -500,7 +586,7 @@ function renderHaControls(){const section=document.getElementById('haControlsSec
 
 // GOOGLE CALENDAR - OAuth 2.0
 let calEventsToday=[],calEventsTomorrow=[],calTimer=null,gcalAccessToken=null,gcalTokenExpiry=0,gcalRefreshToken=null,gcalSilentRefreshTimer=null;
-const GCAL_SCOPE='https://www.googleapis.com/auth/calendar.readonly',GCAL_AUTH_URL='https://accounts.google.com/o/oauth2/v2/auth',GCAL_TOKEN_FN='/.netlify/functions/gcal-token';
+const GCAL_SCOPE='https://www.googleapis.com/auth/calendar.readonly',GCAL_AUTH_URL='https://accounts.google.com/o/oauth2/v2/auth',GCAL_TOKEN_FN='/gcal-token';
 function gcalSignIn(){const clientId=CFG.cal.clientId;if(!clientId){setCalAuthStatus('err','Enter a Client ID first');return;}const state='hb_'+Math.random().toString(36).slice(2);try{sessionStorage.setItem('gcal_oauth_state',state);}catch(e){}const params=new URLSearchParams({client_id:clientId,redirect_uri:window.location.origin+window.location.pathname,response_type:'code',scope:GCAL_SCOPE,state:state,access_type:'offline',prompt:'consent'});window.location.href=GCAL_AUTH_URL+'?'+params.toString();}
 function gcalSignOut(){gcalAccessToken=null;gcalTokenExpiry=0;gcalRefreshToken=null;if(gcalSilentRefreshTimer)clearTimeout(gcalSilentRefreshTimer);try{localStorage.removeItem('hb_gcal_refresh');}catch(e){}calEventsToday=[];calEventsTomorrow=[];updateCalAuthUI();renderCalendarSection();document.getElementById('calDot').className='dot';document.getElementById('calTxt').textContent='Cal';}
 function handleOAuthRedirect(){const urlParams=new URLSearchParams(window.location.search);const code=urlParams.get('code'),state=urlParams.get('state'),error=urlParams.get('error');if(!code&&!error)return false;history.replaceState(null,'',window.location.pathname);if(error){setCalAuthStatus('err','Auth failed: '+error);return true;}let storedState=null;try{storedState=sessionStorage.getItem('gcal_oauth_state');}catch(e){}if(state&&storedState&&state!==storedState){setCalAuthStatus('err','State mismatch');return true;}try{sessionStorage.removeItem('gcal_oauth_state');}catch(e){}if(code){exchangeCodeForTokens(code);}return true;}
@@ -791,7 +877,7 @@ function setFilter(val){UI.filter=val;renderFilterChips();renderDashboard();}
 function openMenu(){document.getElementById('menuOverlay').classList.add('open');document.getElementById('menuDrawer').classList.add('open');}
 function closeMenu(){document.getElementById('menuOverlay').classList.remove('open');document.getElementById('menuDrawer').classList.remove('open');}
 function showView(viewId){document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));document.getElementById('view-'+viewId).classList.add('active');document.querySelectorAll('.tb-tab').forEach(t=>t.classList.remove('active'));const vtab=document.getElementById('vtab-'+viewId);if(vtab)vtab.classList.add('active');if(viewId==='all')renderAllTasks();if(viewId==='dashboard'){renderDashboard();renderHaControls();}}
-function openMenuView(viewId){closeMenu();document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));document.getElementById('view-'+viewId).classList.add('active');document.querySelectorAll('.tb-tab').forEach(t=>t.classList.remove('active'));if(viewId==='settings')document.getElementById('defaultLeadTime').value=S.settings.defaultLeadTime??0;if(viewId==='ha')renderHaTab();if(viewId==='gcal'){document.getElementById('gcalClientId').value=CFG.cal.clientId||'';document.getElementById('gcalRefresh').value=CFG.cal.refresh||15;updateCalAuthUI();renderCalCfgList();}if(viewId==='config'){document.getElementById('sbUrl').value=CFG.sb.url||'';document.getElementById('sbKey').value=CFG.sb.key||'';}if(viewId==='photos'){document.getElementById('photoMode').value=photoSettings.mode;document.getElementById('slideshowInterval').value=photoSettings.interval;document.getElementById('photoAutoShow').checked=photoSettings.autoShow;updateSlideshowFieldVisibility();renderPhotoGrid();initPhotoDragDrop();}}
+function openMenuView(viewId){closeMenu();document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));document.getElementById('view-'+viewId).classList.add('active');document.querySelectorAll('.tb-tab').forEach(t=>t.classList.remove('active'));if(viewId==='settings')document.getElementById('defaultLeadTime').value=S.settings.defaultLeadTime??0;if(viewId==='ha')renderHaTab();if(viewId==='gcal'){document.getElementById('gcalClientId').value=CFG.cal.clientId||'';document.getElementById('gcalRefresh').value=CFG.cal.refresh||15;updateCalAuthUI();renderCalCfgList();}if(viewId==='config'){updateAuthUI();showPasskeySupport();}if(viewId==='photos'){document.getElementById('photoMode').value=photoSettings.mode;document.getElementById('slideshowInterval').value=photoSettings.interval;document.getElementById('photoAutoShow').checked=photoSettings.autoShow;updateSlideshowFieldVisibility();renderPhotoGrid();initPhotoDragDrop();}}
 
 // PAPRIKA + HOME
 function launchPaprika(){if(typeof fully!=='undefined'&&fully.startApplication){fully.startApplication('com.hindsightlabs.paprika.android.v3');}else{try{window.location.href='intent://#Intent;package=com.hindsightlabs.paprika.android.v3;end';}catch(e){}}}
@@ -813,7 +899,7 @@ function copyText(text,btn){navigator.clipboard.writeText(text).then(()=>{btn.te
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 
 // VISIBILITY REFRESH
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){syncNow();if(gcalRefreshToken&&(!gcalAccessToken||gcalTokenExpiry<Date.now())){refreshAccessToken().then(ok=>{if(ok)fetchCal();});}else{fetchCal();}pollHaControlStates();}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&appStarted){syncNow();if(gcalRefreshToken&&(!gcalAccessToken||gcalTokenExpiry<Date.now())){refreshAccessToken().then(ok=>{if(ok)fetchCal();});}else{fetchCal();}pollHaControlStates();}});
 
 // INIT
 loadCfg();loadPhotoSettings();updatePhotoFrameBtn();loadRefreshToken();if(!S.skips)S.skips={};if(!S.away)S.away={active:false,since:null,lastReturn:null};renderAwayUI();
@@ -821,9 +907,25 @@ document.getElementById('headerDate').textContent=new Date().toLocaleDateString(
 updateHaStatus();setDbStatus('spin','Connecting...');
 const wasOAuthRedirect=handleOAuthRedirect();
 function migrateMembers(){S.members=S.members.filter(m=>m.id!=='m1');}
-(async()=>{if(CFG.sb.url&&CFG.sb.key){try{await pullFromSupabase();migrateMembers();pruneCompletions();setDbStatus('ok','Synced');}catch(e){setDbStatus('err','DB error');showBanner('Could not connect: '+e.message,true);}}else{setDbStatus('warn','No DB');}renderAll();renderCalendarSection();setTimeout(()=>{fireAllWebhooks();if(!wasOAuthRedirect){if(gcalRefreshToken&&!gcalAccessToken){refreshAccessToken().then(ok=>{if(ok)fetchCal();});}}scheduleCalRefresh();pollHaControlStates();setTimeout(()=>checkAutoPhotoFrame(),1000);},600);})();
-setInterval(()=>{syncNow();fireAllWebhooks();checkAutoPhotoFrame();},60000);
-setInterval(()=>pollHaControlStates(),30000);
+// Runs once a device is signed in: load the data and start everything that depends on it.
+async function enterApp(){
+  if(appStarted)return;appStarted=true;hideAuth();updateAuthUI();setDbStatus('spin','Connecting...');
+  try{await pullFromSupabase();migrateMembers();pruneCompletions();setDbStatus('ok','Synced');}catch(e){setDbStatus('err','DB error');showBanner('Could not connect: '+e.message,true);}
+  renderAll();renderCalendarSection();
+  setTimeout(()=>{fireAllWebhooks();if(!wasOAuthRedirect){if(gcalRefreshToken&&!gcalAccessToken){refreshAccessToken().then(ok=>{if(ok)fetchCal();});}}scheduleCalRefresh();pollHaControlStates();setTimeout(()=>checkAutoPhotoFrame(),1000);},600);
+}
+(async()=>{
+  renderAll();
+  if(!initAuth()){setDbStatus('err','No sign-in');renderAuth('load');return;}
+  if(await authToken()){enterApp();return;}
+  if(appStarted)return;
+  setDbStatus('warn','Signed out');
+  // Offline at start-up (e.g. the tablet booted before the wifi): keep retrying instead of asking for a sign-in.
+  renderAuth(navigator.onLine===false?'load':'email');
+})();
+// Nothing below runs while signed out: an empty task list must not be sent to Home Assistant or hide the sign-in screen.
+setInterval(()=>{if(!appStarted)return;syncNow();fireAllWebhooks();checkAutoPhotoFrame();},60000);
+setInterval(()=>{if(appStarted)pollHaControlStates();},30000);
 </script>
 </body>
 </html>
