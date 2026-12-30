@@ -48,6 +48,9 @@ git-ignored and exists only on the development machine.)
   the due-date rules: `getDueDatesInRange`, `getTaskSections`, `awayScanFloor`, `isCleared` and the date helpers.
   Any change to those, or to the shape of `tasks`, `members`, `completions`, `skips`, `away` or `settings`, needs a
   matching change there: tell Joe so he can pass it on.
+- The task app never writes to `public.homebase`. It adds rows to `simple_life.chore_requests` (its table) and
+  HomeBase applies them in `checkChoreRequests()`. HomeBase only reads, claims and finishes those rows; it never
+  inserts, deletes or changes that table's structure. Ticking must go through `setOccurrenceDone()`, which is not a toggle.
 - Occurrence keys are `taskId_YYYY-MM-DD`. Ticks go in `completions`, auto-dismissals in `skips`.
 - Escape user text with `esc()` before putting it in HTML.
 - Keep the Fully Kiosk fallbacks (`typeof fully !== 'undefined'`) so the app still works in a normal browser.

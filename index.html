@@ -242,7 +242,7 @@ main{max-width:1100px;margin:0 auto;padding:14px 16px 40px;}
     <div class="status-row"><div class="dot" id="haDot"></div><span id="haTxt">HA</span></div>
     <div class="status-row"><div class="dot" id="calDot"></div><span id="calTxt">Cal</span></div>
     <div class="status-row" id="authWho" style="margin-top:12px;color:#555;word-break:break-all;">Not signed in</div>
-    <div class="status-row" id="appVersion" style="color:#555;">HomeBase v2.7.0</div>
+    <div class="status-row" id="appVersion" style="color:#555;">HomeBase v2.8.0</div>
   </div>
 </div>
 
@@ -474,7 +474,7 @@ async function authSignOut(){closeMenu();if(!sbAuth)return;if(!await customConfi
 async function showPasskeySupport(){const el=document.getElementById('cfgPasskey');if(!el)return;let t='Not supported';try{if(window.PublicKeyCredential){t='Supported';if(PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable)t=(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())?'Supported':'No fingerprint or face unlock found';}}catch(e){}el.textContent=t;const b=document.getElementById('cfgPasskeyBtn');if(b)b.style.display=(passkeyCapable()&&appStarted)?'':'none';if(passkeyCapable()&&appStarted&&sbAuth&&sbAuth.passkey&&sbAuth.passkey.list){try{const r=await sbAuth.passkey.list();if(!r.error&&Array.isArray(r.data))el.textContent=t+' \u00b7 '+r.data.length+' on this account';}catch(e){}}}
 
 // SUPABASE SYNC
-let syncTimer=null,pendingSync=false,lastSyncTime=0,pushInFlight=false;
+let syncTimer=null,pendingSync=false,lastSyncTime=0,pushInFlight=false,lastSaveOk=true;
 let localRemovals=new Set();
 function markAdded(k){localRemovals.delete(k);}
 function markRemoved(k){localRemovals.add(k);}
@@ -509,10 +509,10 @@ async function flushPendingSave(){
       if(rm.skips){if(!S.skips)S.skips={};for(const k in rm.skips){if(!(k in S.skips)&&!localRemovals.has(k)){S.skips[k]=rm.skips[k];adopted++;}}}
     }catch(e){}
     await pushToSupabase();
-    localRemovals.clear();
+    localRemovals.clear();lastSaveOk=true;
     setDbStatus('ok','Saved');lastSyncTime=Date.now();
     if(adopted)renderDashboard();
-  }catch(e){setDbStatus('err','Save err');showBanner('Save failed: '+e.message,true);}
+  }catch(e){lastSaveOk=false;pendingSync=true;setDbStatus('err','Save err');showBanner('Save failed: '+e.message,true);}
   finally{pushInFlight=false;}
   return true;
 }
@@ -522,6 +522,48 @@ async function testSupabase(){const el=document.getElementById('sbResult');el.te
 async function forcePush(){if(!await customConfirm('Push local data to Supabase?','Push'))return;try{await pushToSupabase();showBanner('Pushed!');}catch(e){showBanner('Push failed: '+e.message,true);}}
 async function forcePull(){if(!await customConfirm('Pull from Supabase?','Pull'))return;try{await pullFromSupabase();renderAll();showBanner('Pulled!');}catch(e){showBanner('Pull failed: '+e.message,true);}}
 async function clearAllData(){if(!await customConfirm('Delete ALL data?','Delete All'))return;Object.keys(S.completions||{}).concat(Object.keys(S.skips||{})).forEach(markRemoved);S.tasks=[];S.members=[];S.settings={defaultLeadTime:0};S.completions={};S.skips={};S.haControls=[];S.away={active:false,since:null,lastReturn:null};awayUndoSnapshot=null;scheduleSave();renderAll();}
+
+// CHORE REQUESTS - the Simple Life task app never writes to the homebase table. It adds a row to
+// simple_life.chore_requests (its table, its rules) and any open copy of HomeBase applies it with HomeBase's own
+// ticking rules. Claim first (database clock, so two copies never both act), apply, save, then mark it handled.
+// A copy that fails part-way leaves the claim to lapse after 2 minutes; applying twice is harmless.
+let crBusy=false,crSkip=0;
+function crHeaders(write){const h=sbHeaders();delete h.Prefer;h[write?'Content-Profile':'Accept-Profile']='simple_life';return h;}
+function applyChoreRequest(row){
+  if(Date.now()-new Date(row.created_at).getTime()>86400000)return'expired';
+  const task=S.tasks.find(function(t){return t.id===row.task_id;});
+  if(!task)return'not found';
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(row.due||'')||(row.action!=='done'&&row.action!=='undo'))return'not due';
+  const key=task.id+'_'+row.due,done=!!S.completions[key];
+  if(row.action==='undo'){if(!done)return'already not done';setOccurrenceDone(task,key,false,true);pendingSync=true;return'ok';}
+  if(done)return'already done';
+  const sec=getTaskSections(null);
+  const same=function(x){return x.key===key;};
+  if(sec.today.find(same)||sec.overdue.find(same)){setOccurrenceDone(task,key,true,true);pendingSync=true;return'ok';}
+  if(sec.upcoming.find(same)){setOccurrenceDone(task,key,true,false);pendingSync=true;return'ok';}
+  return'not due';
+}
+async function checkChoreRequests(){
+  if(!appStarted||crBusy||pushInFlight||document.hidden)return;
+  if(crSkip>0){crSkip--;return;}
+  crBusy=true;let changed=false;
+  try{
+    await needToken();
+    const r=await fetch(sbUrl('chore_requests?select=id,task_id,due,action,created_at&handled_at=is.null&order=created_at.asc'),{headers:crHeaders(false)});
+    if(!r.ok){crSkip=6;return;}
+    const rows=await r.json();
+    for(const row of rows){
+      const c=await fetch(sbUrl('rpc/claim_chore_request'),{method:'POST',headers:crHeaders(true),body:JSON.stringify({request_id:row.id})});
+      if(!c.ok||(await c.json())!==true)continue;
+      await flushPendingSave();if(pendingSync)break;
+      await pullFromSupabase();
+      const result=applyChoreRequest(row);
+      if(pendingSync){changed=true;await flushPendingSave();if(!lastSaveOk)break;}
+      await fetch(sbUrl('chore_requests?id=eq.'+encodeURIComponent(row.id)+'&handled_at=is.null'),{method:'PATCH',headers:crHeaders(true),body:JSON.stringify({handled_at:new Date().toISOString(),result:result})});
+    }
+  }catch(e){crSkip=3;}
+  finally{crBusy=false;if(changed){renderAll();fireAllWebhooks(true);checkAutoPhotoFrame();}}
+}
 
 // COMPLETION PRUNING
 // One-off tasks are scanned from their due date with no limit, so their ticks must never be pruned.
@@ -848,20 +890,25 @@ function clearBacklog(task,tag,beforeDate){
   });
   return n;
 }
+// Marks one occurrence done or not done. With bulk, ticking also clears the task's backlog and unticking restores it.
+// Not a toggle, so running it twice gives the same result.
+function setOccurrenceDone(task,key,done,bulk){
+  const tag='bulk:'+key;
+  if(done){
+    S.completions[key]=true;markAdded(key);
+    if(bulk&&task&&clearsBacklog(task))clearBacklog(task,tag,null);
+  }else{
+    delete S.completions[key];markRemoved(key);
+    if(bulk&&S.skips)Object.keys(S.skips).forEach(function(k){if(S.skips[k]===tag){delete S.skips[k];markRemoved(k);}});
+  }
+}
 function toggleOverdue(taskId,key){
   const task=S.tasks.find(t=>t.id===taskId);
   const wasDone=!!S.completions[key];
   const safeId='card-'+key.replace(/[^a-zA-Z0-9_-]/g,'');
   const card=document.getElementById(safeId);
   if(card)card.classList.add(wasDone?'unchecking':'checking');
-  const tag='bulk:'+key;
-  if(wasDone){
-    delete S.completions[key];markRemoved(key);
-    if(S.skips)Object.keys(S.skips).forEach(function(k){if(S.skips[k]===tag){delete S.skips[k];markRemoved(k);}});
-  }else{
-    S.completions[key]=true;markAdded(key);
-    if(task&&clearsBacklog(task))clearBacklog(task,tag,null);
-  }
+  setOccurrenceDone(task,key,!wasDone,true);
   scheduleSave();
   setTimeout(function(){renderDashboard();fireAllWebhooks(true);checkAutoPhotoFrame();},350);
 }
@@ -890,7 +937,7 @@ async function doneToday(id){
   setTimeout(function(){fireAllWebhooks(true);checkAutoPhotoFrame();},300);
   showBanner('Marked done'+(newStart&&nextDue?' \u00b7 next due '+niceDate(nextDue):''));
 }
-function toggleDone(key){const wasDone=!!S.completions[key];const safeId='card-'+key.replace(/[^a-zA-Z0-9_-]/g,'');const card=document.getElementById(safeId);if(card)card.classList.add(wasDone?'unchecking':'checking');if(wasDone){delete S.completions[key];markRemoved(key);}else{S.completions[key]=true;markAdded(key);}scheduleSave();setTimeout(()=>{renderDashboard();fireAllWebhooks(true);checkAutoPhotoFrame();},350);}
+function toggleDone(key){const wasDone=!!S.completions[key];const safeId='card-'+key.replace(/[^a-zA-Z0-9_-]/g,'');const card=document.getElementById(safeId);if(card)card.classList.add(wasDone?'unchecking':'checking');setOccurrenceDone(null,key,!wasDone,false);scheduleSave();setTimeout(()=>{renderDashboard();fireAllWebhooks(true);checkAutoPhotoFrame();},350);}
 function setFilter(val){UI.filter=val;renderFilterChips();renderDashboard();}
 
 // NAVIGATION
@@ -919,7 +966,7 @@ function copyText(text,btn){navigator.clipboard.writeText(text).then(()=>{btn.te
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 
 // VISIBILITY REFRESH
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&appStarted){syncNow();if(gcalRefreshToken&&(!gcalAccessToken||gcalTokenExpiry<Date.now())){refreshAccessToken().then(ok=>{if(ok)fetchCal();});}else{fetchCal();}pollHaControlStates();}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&appStarted){syncNow().then(checkChoreRequests);if(gcalRefreshToken&&(!gcalAccessToken||gcalTokenExpiry<Date.now())){refreshAccessToken().then(ok=>{if(ok)fetchCal();});}else{fetchCal();}pollHaControlStates();}});
 
 // INIT
 loadCfg();loadPhotoSettings();updatePhotoFrameBtn();loadRefreshToken();if(!S.skips)S.skips={};if(!S.away)S.away={active:false,since:null,lastReturn:null};renderAwayUI();
@@ -932,7 +979,7 @@ async function enterApp(){
   if(appStarted)return;appStarted=true;hideAuth();updateAuthUI();setDbStatus('spin','Connecting...');
   try{await pullFromSupabase();migrateMembers();pruneCompletions();setDbStatus('ok','Synced');}catch(e){setDbStatus('err','DB error');showBanner('Could not connect: '+e.message,true);}
   renderAll();renderCalendarSection();
-  setTimeout(()=>{fireAllWebhooks();if(!wasOAuthRedirect){if(gcalRefreshToken&&!gcalAccessToken){refreshAccessToken().then(ok=>{if(ok)fetchCal();});}}scheduleCalRefresh();pollHaControlStates();setTimeout(()=>checkAutoPhotoFrame(),1000);},600);
+  setTimeout(()=>{fireAllWebhooks();if(!wasOAuthRedirect){if(gcalRefreshToken&&!gcalAccessToken){refreshAccessToken().then(ok=>{if(ok)fetchCal();});}}scheduleCalRefresh();pollHaControlStates();checkChoreRequests();setTimeout(()=>checkAutoPhotoFrame(),1000);},600);
 }
 (async()=>{
   renderAll();
@@ -946,6 +993,7 @@ async function enterApp(){
 // Nothing below runs while signed out: an empty task list must not be sent to Home Assistant or hide the sign-in screen.
 setInterval(()=>{if(!appStarted)return;syncNow();fireAllWebhooks();checkAutoPhotoFrame();},60000);
 setInterval(()=>{if(appStarted)pollHaControlStates();},30000);
+setInterval(checkChoreRequests,10000);
 </script>
 </body>
 </html>
