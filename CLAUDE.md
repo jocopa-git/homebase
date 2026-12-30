@@ -44,6 +44,10 @@ git-ignored and exists only on the development machine.)
 - A failed session renewal must never sign the tablet out: only an explicit sign-out shows the sign-in screen.
 - Dates are local `YYYY-MM-DD` strings parsed with `T12:00:00`. Never use `toISOString()` for dates, and never
   divide millisecond differences without `Math.round` (clock changes add or drop an hour).
+- The Simple Life task app (`jocopa-git/simple-life`) reads `public.homebase` read-only and keeps its own copy of
+  the due-date rules: `getDueDatesInRange`, `getTaskSections`, `awayScanFloor`, `isCleared` and the date helpers.
+  Any change to those, or to the shape of `tasks`, `members`, `completions`, `skips`, `away` or `settings`, needs a
+  matching change there: tell Joe so he can pass it on.
 - Occurrence keys are `taskId_YYYY-MM-DD`. Ticks go in `completions`, auto-dismissals in `skips`.
 - Escape user text with `esc()` before putting it in HTML.
 - Keep the Fully Kiosk fallbacks (`typeof fully !== 'undefined'`) so the app still works in a normal browser.
