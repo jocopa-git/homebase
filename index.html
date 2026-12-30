@@ -242,7 +242,7 @@ main{max-width:1100px;margin:0 auto;padding:14px 16px 40px;}
     <div class="status-row"><div class="dot" id="haDot"></div><span id="haTxt">HA</span></div>
     <div class="status-row"><div class="dot" id="calDot"></div><span id="calTxt">Cal</span></div>
     <div class="status-row" id="authWho" style="margin-top:12px;color:#555;word-break:break-all;">Not signed in</div>
-    <div class="status-row" id="appVersion" style="color:#555;">HomeBase v2.6.1</div>
+    <div class="status-row" id="appVersion" style="color:#555;">HomeBase v2.7.0</div>
   </div>
 </div>
 
@@ -304,7 +304,7 @@ main{max-width:1100px;margin:0 auto;padding:14px 16px 40px;}
 
   <!-- CONFIG -->
   <div class="view" id="view-config">
-    <div class="dp"><h3>Account &amp; Database</h3><p>The database connection is built in. Each device signs in once and stays signed in.</p><div class="dp-row"><div class="dp-field"><label class="dp-label">Signed in as</label><div class="dp-input" id="cfgWho" style="word-break:break-all;">Not signed in</div></div><div class="dp-field"><label class="dp-label">Passkeys on this device</label><div class="dp-input" id="cfgPasskey">Checking...</div></div></div><div class="dp-actions"><button class="btn btn-secondary btn-sm" onclick="testSupabase()">Test Connection</button><button class="btn btn-secondary btn-sm" onclick="syncNow()">Sync Now</button><button class="btn btn-danger btn-sm" onclick="authSignOut()">Sign out</button><span class="dp-result" id="sbResult"></span></div></div>
+    <div class="dp"><h3>Account &amp; Database</h3><p>The database connection is built in. Each device signs in once and stays signed in.</p><div class="dp-row"><div class="dp-field"><label class="dp-label">Signed in as</label><div class="dp-input" id="cfgWho" style="word-break:break-all;">Not signed in</div></div><div class="dp-field"><label class="dp-label">Passkeys on this device</label><div class="dp-input" id="cfgPasskey">Checking...</div></div></div><div class="dp-actions"><button class="btn btn-secondary btn-sm" onclick="testSupabase()">Test Connection</button><button class="btn btn-secondary btn-sm" onclick="syncNow()">Sync Now</button><button class="btn btn-secondary btn-sm" id="cfgPasskeyBtn" style="display:none;" onclick="authAddPasskey()">Add a passkey</button><button class="btn btn-danger btn-sm" onclick="authSignOut()">Sign out</button><span class="dp-result" id="sbResult"></span></div></div>
     <div class="dp"><h3>Data Management</h3><div class="dp-actions"><button class="btn btn-secondary btn-sm" onclick="forcePush()">Push local &#8594; Supabase</button><button class="btn btn-secondary btn-sm" onclick="forcePull()">Pull Supabase &#8594; local</button><button class="btn btn-danger btn-sm" onclick="clearAllData()">Clear all data</button></div></div>
   </div>
 </main>
@@ -385,7 +385,7 @@ function initAuth(){
   if(sbAuth)return true;
   if(typeof supabase==='undefined'||!supabase.createClient)return false;
   // detectSessionInUrl is off: Google Calendar sign-in returns ?code= to this page and must not be mistaken for a Supabase link.
-  sbAuth=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storageKey:'hb_auth'}}).auth;
+  sbAuth=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storageKey:'hb_auth',experimental:{passkey:true}}}).auth;
   sbAuth.onAuthStateChange(function(ev,s){
     if(ev==='SIGNED_OUT'){authSession=null;appStarted=false;updateAuthUI();setDbStatus('warn','Signed out');renderAuth('email');}
     else if(s){authSession=s;updateAuthUI();if(!appStarted)setTimeout(enterApp,0);}
@@ -423,9 +423,11 @@ function renderAuth(mode){
      +'<div class="auth-msg" id="authMsg"></div>'
      +'<button class="btn-link" onclick="renderAuth(\'email\')">Email me a code instead</button>';
   }else{
-    h='<div class="panel-body">Enter your email and we\'ll send you a sign-in code. You only do this once on each device.</div>'
-     +emailField+key('authSendCode')+'></div>'
-     +'<button class="btn btn-primary auth-btn" onclick="authSendCode()">Email me a code</button>'
+    if(passkeyCapable())h='<button class="btn btn-primary auth-btn" onclick="authPasskey()">Sign in with a passkey</button>'
+     +'<div class="panel-body" style="margin-top:14px;">No passkey yet? Enter your email and we\'ll send you a sign-in code. You can add a passkey afterwards from the menu, under Config.</div>';
+    else h='<div class="panel-body">Enter your email and we\'ll send you a sign-in code. You only do this once on each device.</div>';
+    h+=emailField+key('authSendCode')+'></div>'
+     +'<button class="btn '+(passkeyCapable()?'btn-secondary':'btn-primary')+' auth-btn" onclick="authSendCode()">Email me a code</button>'
      +'<div class="auth-msg" id="authMsg"></div>'
      +'<button class="btn-link" onclick="renderAuth(\'password\')">Sign in with a password instead</button>';
   }
@@ -453,8 +455,23 @@ async function authPassword(){
   try{const r=await sbAuth.signInWithPassword({email:email,password:password});if(r.error||!r.data||!r.data.session){authBusy(false);authMsg(authErrText(r.error));return;}authSession=r.data.session;enterApp();}
   catch(e){authBusy(false);authMsg('Could not sign in: '+e.message);}
 }
+// PASSKEYS - phones and laptops only. Fully Kiosk's WebView has no WebAuthn, so the tablet never sees these options.
+// The relying-party ID (thecoopers.app) is set once in the Supabase project and shared with the Simple Life task app.
+function passkeyCapable(){return typeof window.PublicKeyCredential!=='undefined';}
+function passkeyErrText(err){const m=(err&&err.message)||'';if(/passkey_disabled|not enabled/i.test(m))return'Passkeys are switched off for this household.';if(/NotAllowed|not allowed|timed out|abort|ceremony/i.test(m))return'No passkey was used. If this device has none yet, sign in with an emailed code, then add one from the menu under Config.';if(/InvalidState|already registered|excluded/i.test(m))return'This device already has a passkey for this account.';return m||'The passkey did not work.';}
+async function authPasskey(){
+  authBusy(true);authMsg('Waiting for your passkey...',true);
+  try{const r=await sbAuth.signInWithPasskey();if(r.error||!r.data||!r.data.session){authBusy(false);authMsg(passkeyErrText(r.error));return;}authSession=r.data.session;enterApp();}
+  catch(e){authBusy(false);authMsg(passkeyErrText(e));}
+}
+async function authAddPasskey(){
+  const el=document.getElementById('sbResult');const say=function(t,ok){if(el){el.textContent=t;el.className='dp-result '+(ok?'ok':'err');}};
+  if(!sbAuth||!passkeyCapable())return;
+  try{await needToken();say('Follow the prompt on this device...',true);const r=await sbAuth.registerPasskey();if(r.error){say(passkeyErrText(r.error),false);return;}say('Passkey added',true);showPasskeySupport();}
+  catch(e){say(passkeyErrText(e),false);}
+}
 async function authSignOut(){closeMenu();if(!sbAuth)return;if(!await customConfirm('Sign out of HomeBase on this device?','Sign out'))return;try{await sbAuth.signOut({scope:'local'});}catch(e){}}
-async function showPasskeySupport(){const el=document.getElementById('cfgPasskey');if(!el)return;let t='Not supported';try{if(window.PublicKeyCredential){t='Supported';if(PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable)t=(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())?'Supported':'No fingerprint or face unlock found';}}catch(e){}el.textContent=t;}
+async function showPasskeySupport(){const el=document.getElementById('cfgPasskey');if(!el)return;let t='Not supported';try{if(window.PublicKeyCredential){t='Supported';if(PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable)t=(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())?'Supported':'No fingerprint or face unlock found';}}catch(e){}el.textContent=t;const b=document.getElementById('cfgPasskeyBtn');if(b)b.style.display=(passkeyCapable()&&appStarted)?'':'none';if(passkeyCapable()&&appStarted&&sbAuth&&sbAuth.passkey&&sbAuth.passkey.list){try{const r=await sbAuth.passkey.list();if(!r.error&&Array.isArray(r.data))el.textContent=t+' \u00b7 '+r.data.length+' on this account';}catch(e){}}}
 
 // SUPABASE SYNC
 let syncTimer=null,pendingSync=false,lastSyncTime=0,pushInFlight=false;
